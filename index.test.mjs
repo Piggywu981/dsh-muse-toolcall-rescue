@@ -67,6 +67,40 @@ test('unknown tool is left as text, nothing executed', () => {
   assert.equal(text, leaked)
 })
 
+test('channel-name invoke with path alias is inferred as the unique matching tool', () => {
+  const leaked =
+    T('function_calls') + T('invoke name="commentary"') +
+    P('path', 'D:\\Github\\x\\PortSparkTest.cs') + P('content', 'class X {}') +
+    TC('invoke') + TC('function_calls')
+  const { text, calls } = rescueText(leaked, TOOLS)
+  assert.equal(text, '')
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].name, 'write')
+  assert.equal(calls[0].arguments.file_path, 'D:\\Github\\x\\PortSparkTest.cs')
+  assert.equal(calls[0].arguments.content, 'class X {}')
+})
+
+test('ambiguous inference (two tools fit the params) stays as text', () => {
+  const twinTools = [
+    ...TOOLS,
+    {
+      name: 'write_copy',
+      description: 'Write a copy',
+      parameters: {
+        type: 'object',
+        properties: { file_path: { type: 'string' }, content: { type: 'string' } },
+      },
+    },
+  ]
+  const leaked =
+    T('function_calls') + T('invoke name="commentary"') +
+    P('path', 'a.ts') + P('content', 'x') +
+    TC('invoke') + TC('function_calls')
+  const { text, calls } = rescueText(leaked, twinTools)
+  assert.equal(calls.length, 0)
+  assert.equal(text, leaked)
+})
+
 test('prose mentioning a marker without a call is unchanged', () => {
   const prose = 'The ' + 'atem:' + 'function_calls marker is mentioned, no call follows.'
   const { text, calls } = rescueText(prose, TOOLS)

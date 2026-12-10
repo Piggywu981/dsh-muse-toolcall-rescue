@@ -235,6 +235,56 @@ function toToolMap(tools) {
  * Parse one raw leaked segment into validated tool calls.
  * @returns {{valid: boolean, reason?: string, calls: {name: string, arguments: Record<string, unknown>}[]}}
  */
+/** Common parameter aliases models use instead of the declared schema name. */
+const PARAM_ALIASES = { path: 'file_path', filepath: 'file_path', file: 'file_path', filename: 'file_path' }
+
+function aliasedParams(rawParams, properties) {
+  const args = {}
+  for (const [paramName, rawValue] of Object.entries(rawParams)) {
+    const target = PARAM_ALIASES[paramName]
+    const finalName =
+      target && properties && target in properties && !(paramName in properties) ? target : paramName
+    args[finalName] = coerceParameterValue(rawValue, properties?.[finalName])
+  }
+  return args
+}
+
+function toolProperties(tool) {
+  return tool?.parameters?.properties ?? {}
+}
+
+/**
+ * Resolve a leaked invoke to a declared tool. Direct name match wins.
+ * Otherwise (e.g. the model put a channel word like "commentary" in the
+ * invoke name) infer the tool only when the aliased parameter names match
+ * exactly one declared tool's schema and satisfy its required properties.
+ */
+function resolveLeakedTool(name, rawParams, toolsByName) {
+  const direct = toolsByName.get(name)
+  if (direct) {
+    return { tool: direct, args: aliasedParams(rawParams, toolProperties(direct)) }
+  }
+  if (toolsByName.size === 0) {
+    // No declared tool list (pure text rescue): keep the legacy behavior
+    // of accepting the invoke name verbatim with uncoerced string params.
+    return { tool: { name, parameters: { properties: {} } }, args: aliasedParams(rawParams, {}) }
+  }
+  const candidates = []
+  for (const tool of toolsByName.values()) {
+    const properties = toolProperties(tool)
+    const propNames = Object.keys(properties)
+    if (propNames.length === 0) continue
+    const args = aliasedParams(rawParams, properties)
+    const argNames = Object.keys(args)
+    if (argNames.length === 0) continue
+    if (!argNames.every((argName) => argName in properties)) continue
+    const required = Array.isArray(tool.parameters?.required) ? tool.parameters.required : []
+    if (!required.every((req) => req in args)) continue
+    candidates.push({ tool, args })
+  }
+  return candidates.length === 1 ? candidates[0] : null
+}
+
 export function parseLeakedToolCalls(segment, tools) {
   const toolsByName = toToolMap(tools)
   const calls = []
@@ -243,18 +293,17 @@ export function parseLeakedToolCalls(segment, tools) {
     sawInvoke = true
     const name = attrName(match)
     const body = match[4]
-    const tool = toolsByName.get(name)
-    // When a tool list was declared, never fabricate a call to an unknown tool.
-    if (toolsByName.size > 0 && !tool) {
+    const rawParams = {}
+    for (const param of body.matchAll(PARAMETER_RE)) {
+      rawParams[attrName(param)] = decodeEntities(param[4])
+    }
+    const resolved = resolveLeakedTool(name, rawParams, toolsByName)
+    // When a tool list was declared, never fabricate a call to a tool that
+    // cannot be resolved unambiguously from the declared schemas.
+    if (!resolved) {
       return { valid: false, reason: `unknown-tool:${name}`, calls: [] }
     }
-    const properties = tool?.parameters?.properties ?? {}
-    const args = {}
-    for (const param of body.matchAll(PARAMETER_RE)) {
-      const paramName = attrName(param)
-      args[paramName] = coerceParameterValue(decodeEntities(param[4]), properties[paramName])
-    }
-    calls.push({ name, arguments: args })
+    calls.push({ name: resolved.tool.name, arguments: resolved.args })
   }
   if (!sawInvoke) return { valid: false, reason: 'no-invoke', calls: [] }
   return { valid: true, calls }

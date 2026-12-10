@@ -1,6 +1,6 @@
 {
   "name": "dsh-muse-toolcall-rescue",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Rescue tool calls that Muse leaks as atem/antml XML text and re-emit them as native tool calls.",
   "type": "module",
   "license": "MIT",
