@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Muse 工具调用救援",
+    "description": "阻止 Muse 把工具调用泄漏成可见的 atem/antml XML：加入原生工具调用提示约束，并把完整的泄漏调用救援成真实工具调用。未知工具或解析不了的片段会原样留作正文，不吞内容。",
+    "detail": "docs/DETAIL.md"
+  }
+}

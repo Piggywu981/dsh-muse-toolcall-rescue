@@ -1,0 +1,8 @@
+- insert:
+    - id: dsh-muse-toolcall-rescue
+      name: 'dsh-muse-toolcall-rescue'
+      config:
+        enabled: true
+        rescueToolCalls: true
+        promptGuard: true
+        modelPattern: muse

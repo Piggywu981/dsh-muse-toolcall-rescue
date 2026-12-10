@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Muse tool-call rescue",
+    "description": "Stops Muse from leaking tool calls as visible atem/antml XML: adds a native-tool-call prompt guard and rescues complete leaked calls into real tool calls. Unknown or unparseable segments are left as text.",
+    "detail": "docs/DETAIL.md"
+  }
+}

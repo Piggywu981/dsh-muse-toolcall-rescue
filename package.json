@@ -1,0 +1,49 @@
+{
+  "name": "dsh-muse-toolcall-rescue",
+  "version": "1.0.1",
+  "description": "Rescue tool calls that Muse leaks as atem/antml XML text and re-emit them as native tool calls.",
+  "type": "module",
+  "license": "MIT",
+  "author": "Piggywu981",
+  "homepage": "https://github.com/Piggywu981/dsh-muse-toolcall-rescue#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Piggywu981/dsh-muse-toolcall-rescue.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Piggywu981/dsh-muse-toolcall-rescue/issues"
+  },
+  "keywords": [
+    "dsh",
+    "cordis",
+    "deepseek-harness",
+    "muse",
+    "tool-calling",
+    "llm",
+    "plugin"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node --test index.test.mjs",
+    "prepublishOnly": "node --test index.test.mjs"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "README.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" }
+  }
+}
