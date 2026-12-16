@@ -283,6 +283,56 @@ test('ambiguous shell command without idiom stays as text', () => {
   assert.equal(text, leaked)
 })
 
+test('broken arguments JSON (inner quotes, single backslashes) salvages to pwsh', () => {
+  const shellTools = [
+    ...TOOLS,
+    {
+      name: 'pwsh',
+      description: 'Run PowerShell',
+      parameters: {
+        type: 'object',
+        required: ['description', 'command'],
+        properties: {
+          description: { type: 'string' },
+          command: { type: 'string' },
+          timeoutMs: { type: 'number' },
+          workdir: { type: 'string' },
+        },
+      },
+    },
+    {
+      name: 'bash',
+      description: 'Run bash',
+      parameters: {
+        type: 'object',
+        required: ['description', 'command'],
+        properties: {
+          description: { type: 'string' },
+          command: { type: 'string' },
+          timeoutMs: { type: 'number' },
+          workdir: { type: 'string' },
+        },
+      },
+    },
+  ]
+  const rawBrokenJson =
+    '{"description": "Build dev launcher release exe", ' +
+    '"command": "cargo build --release --locked *> G:\\Leonida_tmp\\devbuild.log 2>&1; "DEV_EXIT=$LASTEXITCODE"; if ($LASTEXITCODE -eq 0) { $i = Get-Item target\\release\\leowenya-launcher.exe; "EXE $($i.Length)" } else { Get-Content G:\\Leonida_tmp\\devbuild.log -Tail 15 }", ' +
+    '"workdir": "G:\\Leonida\\_port\\launcher\\src-tauri", "timeoutMs": 1200000}'
+  const leaked =
+    T('function_calls') + T('invoke name="commentary"') +
+    P('arguments', rawBrokenJson) +
+    TC('invoke') + TC('function_calls')
+  const { text, calls } = rescueText(leaked, shellTools)
+  assert.equal(text, '')
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].name, 'pwsh')
+  assert.equal(calls[0].arguments.timeoutMs, 1200000)
+  assert.equal(calls[0].arguments.workdir, 'G:\\Leonida\\_port\\launcher\\src-tauri')
+  assert.match(calls[0].arguments.command, /DEV_EXIT=\$LASTEXITCODE/)
+  assert.match(calls[0].arguments.command, /Get-Content/)
+})
+
 test('prose mentioning a marker without a call is unchanged', () => {
   const prose = 'The ' + 'atem:' + 'function_calls marker is mentioned, no call follows.'
   const { text, calls } = rescueText(prose, TOOLS)

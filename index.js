@@ -259,6 +259,52 @@ function toolProperties(tool) {
  * invoke name) infer the tool only when the aliased parameter names match
  * exactly one declared tool's schema and satisfy its required properties.
  */
+function unescapeLoose(text) {
+  return text.replace(/\\(u[0-9a-fA-F]{4}|["\\/bfnrt])/g, (m, esc) => {
+    if (esc[0] === 'u') return String.fromCodePoint(Number.parseInt(esc.slice(1), 16))
+    return { b: '\b', f: '\f', n: '\n', r: '\r', t: '\t' }[esc] ?? esc
+  })
+}
+
+/**
+ * Salvage fields from a broken arguments JSON string: inner unescaped
+ * quotes inside string values and single-backslash Windows paths both make
+ * JSON.parse fail. Field boundaries are located via the next declared key.
+ */
+function looseSalvageArguments(raw, properties) {
+  const keys = Object.keys(properties)
+  const out = {}
+  for (const key of keys) {
+    const prop = properties[key]
+    if (prop?.type === 'number' || prop?.type === 'integer' || prop?.type === 'boolean') {
+      const m = raw.match(new RegExp(`"${key}"\\s*:\\s*(-?\\d+(?:\\.\\d+)?|true|false)`))
+      if (m) out[key] = coerceParameterValue(m[1], prop)
+      continue
+    }
+    const keyMatch = new RegExp(`"${key}"\\s*:\\s*"`).exec(raw)
+    if (!keyMatch) continue
+    const start = keyMatch.index + keyMatch[0].length
+    let end = -1
+    for (const other of keys) {
+      if (other === key) continue
+      let idx = raw.indexOf(`"${other}"`, start)
+      while (idx !== -1) {
+        const q = raw.lastIndexOf('"', idx - 1)
+        if (q >= start && /^\s*,\s*$/.test(raw.slice(q + 1, idx))) {
+          if (end === -1 || q < end) end = q
+          break
+        }
+        idx = raw.indexOf(`"${other}"`, idx + 1)
+      }
+    }
+    const tail = /"\s*}\s*$/.exec(raw)
+    if (tail && tail.index >= start && (end === -1 || tail.index < end)) end = tail.index
+    if (end === -1) continue
+    out[key] = unescapeLoose(raw.slice(start, end))
+  }
+  return out
+}
+
 function coerceResolvedValue(value, schemaProp) {
   if (!schemaProp || typeof schemaProp !== 'object') return value
   const type = schemaProp.type
@@ -340,13 +386,21 @@ function unwrapNestedTool(rawParams, toolsByName) {
   // Arguments-only shape: no inner name at all, just arguments=<JSON>.
   // Infer the tool from the JSON keys; break pwsh/bash ties by command idiom.
   if (typeof innerArgsRaw === 'string' && toolsByName.size > 0) {
+    let parsedObj = null
     try {
       const parsed = JSON.parse(innerArgsRaw)
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        const inferred = inferFromObjectArgs(parsed, toolsByName)
-        if (inferred) return inferred
-      }
-    } catch { /* not JSON arguments; fall through */ }
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) parsedObj = parsed
+    } catch { /* broken JSON: salvage below */ }
+    if (!parsedObj) {
+      const unionProps = {}
+      for (const tool of toolsByName.values()) Object.assign(unionProps, toolProperties(tool))
+      const salvaged = looseSalvageArguments(innerArgsRaw, unionProps)
+      if (Object.keys(salvaged).length > 0) parsedObj = salvaged
+    }
+    if (parsedObj) {
+      const inferred = inferFromObjectArgs(parsedObj, toolsByName)
+      if (inferred) return inferred
+    }
   }
   for (const value of Object.values(rawParams)) {
     if (typeof value !== 'string' || !value.includes('invoke')) continue
