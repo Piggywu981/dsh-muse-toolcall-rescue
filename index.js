@@ -259,8 +259,104 @@ function toolProperties(tool) {
  * invoke name) infer the tool only when the aliased parameter names match
  * exactly one declared tool's schema and satisfy its required properties.
  */
+function coerceResolvedValue(value, schemaProp) {
+  if (!schemaProp || typeof schemaProp !== 'object') return value
+  const type = schemaProp.type
+  if (type === 'string') return typeof value === 'string' ? value : String(value ?? '')
+  if ((type === 'number' || type === 'integer') && typeof value === 'number') return value
+  if (type === 'boolean' && typeof value === 'boolean') return value
+  if ((type === 'array' || type === 'object') && value !== null && typeof value === 'object') return value
+  return coerceParameterValue(value, schemaProp)
+}
+
+function resolvedArgs(obj, properties) {
+  const args = {}
+  for (const [key, value] of Object.entries(obj)) {
+    const target = PARAM_ALIASES[key]
+    const finalName =
+      target && properties && target in properties && !(key in properties) ? target : key
+    args[finalName] = coerceResolvedValue(value, properties?.[finalName])
+  }
+  return args
+}
+
+/**
+ * Unwrap meta-level nesting seen in the wild, e.g. an outer invoke named
+ * "commentary" whose parameters are name=<real tool> plus
+ * arguments=<JSON>, or a parameter whose value contains a nested invoke.
+ */
+function unwrapNestedTool(rawParams, toolsByName) {
+  const innerName = typeof rawParams.name === 'string' ? rawParams.name.trim() : ''
+  const innerArgsRaw = rawParams.arguments
+  if (innerName && typeof innerArgsRaw === 'string') {
+    const tool = toolsByName.get(innerName)
+    if (tool) {
+      const properties = toolProperties(tool)
+      let base = {}
+      let parsedOk = false
+      try {
+        const parsed = JSON.parse(innerArgsRaw)
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          base = resolvedArgs(parsed, properties)
+          parsedOk = true
+        }
+      } catch { /* broken/truncated JSON: salvage below */ }
+      if (!parsedOk) {
+        // The model often abandons the JSON mid-string and continues with
+        // sibling XML parameters. Salvage complete string fields from the
+        // broken JSON (e.g. file_path) and merge the sibling params.
+        for (const prop of Object.keys(properties)) {
+          const re = new RegExp(`"${prop}"\\s*:\\s*"((?:\\\\.|[^"\\\\])*)"`)
+          const m = innerArgsRaw.match(re)
+          if (!m) continue
+          try { base[prop] = JSON.parse(`"${m[1]}"`) }
+          catch { base[prop] = m[1].replace(/\\(.)/g, '$1') }
+        }
+      }
+      const args = { ...base }
+      for (const [key, value] of Object.entries(rawParams)) {
+        if (key === 'invoke' || key === 'name' || key === 'arguments') continue
+        const target = PARAM_ALIASES[key]
+        const finalName =
+          target && target in properties && !(key in properties) ? target : key
+        args[finalName] = coerceResolvedValue(value, properties[finalName])
+      }
+      const required = Array.isArray(tool.parameters?.required) ? tool.parameters.required : []
+      const keysOk = Object.keys(args).every((k) => k in properties)
+      const requiredOk = required.every((r) => r in args)
+      if (Object.keys(args).length > 0 && keysOk && requiredOk) return { tool, args }
+    } else if (toolsByName.size === 0) {
+      try {
+        const parsed = JSON.parse(innerArgsRaw)
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          return {
+            tool: { name: innerName, parameters: { properties: {} } },
+            args: resolvedArgs(parsed, {}),
+          }
+        }
+      } catch { /* not JSON arguments; fall through */ }
+    }
+  }
+  for (const value of Object.values(rawParams)) {
+    if (typeof value !== 'string' || !value.includes('invoke')) continue
+    const inner = parseLeakedToolCalls(value, toolsByName)
+    if (inner.valid && inner.calls.length === 1) {
+      const [call] = inner.calls
+      const tool = toolsByName.get(call.name) ?? { name: call.name, parameters: { properties: {} } }
+      return { tool, args: call.arguments }
+    }
+  }
+  return null
+}
+
 function resolveLeakedTool(name, rawParams, toolsByName) {
   const direct = toolsByName.get(name)
+  const directProps = direct ? toolProperties(direct) : {}
+  const directHasMetaProps = 'name' in directProps && 'arguments' in directProps
+  if (!directHasMetaProps) {
+    const unwrapped = unwrapNestedTool(rawParams, toolsByName)
+    if (unwrapped) return unwrapped
+  }
   if (direct) {
     return { tool: direct, args: aliasedParams(rawParams, toolProperties(direct)) }
   }

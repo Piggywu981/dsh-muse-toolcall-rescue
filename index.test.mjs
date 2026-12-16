@@ -101,6 +101,72 @@ test('ambiguous inference (two tools fit the params) stays as text', () => {
   assert.equal(text, leaked)
 })
 
+test('nested name/arguments meta invoke unwraps to the inner tool', () => {
+  const editTools = [
+    ...TOOLS,
+    {
+      name: 'edit',
+      description: 'Edit a file',
+      parameters: {
+        type: 'object',
+        properties: {
+          file_path: { type: 'string' },
+          old_string: { type: 'string' },
+          new_string: { type: 'string' },
+        },
+      },
+    },
+  ]
+  const argsJson = JSON.stringify({
+    file_path: 'D:\\Github\\x\\Verify-Package.ps1',
+    old_string: 'recordedAt = 1',
+    new_string: 'splitsDir = 2\nrecordedAt = 1',
+  })
+  const leaked =
+    T('function_calls') + T('invoke name="commentary"') +
+    P('invoke', '') + P('name', 'edit') + P('arguments', argsJson) +
+    TC('invoke') + TC('function_calls')
+  const { text, calls } = rescueText(leaked, editTools)
+  assert.equal(text, '')
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].name, 'edit')
+  assert.equal(calls[0].arguments.file_path, 'D:\\Github\\x\\Verify-Package.ps1')
+  assert.equal(calls[0].arguments.new_string, 'splitsDir = 2\nrecordedAt = 1')
+})
+
+test('broken arguments JSON salvages file_path and merges sibling params', () => {
+  const editTools = [
+    ...TOOLS,
+    {
+      name: 'edit',
+      description: 'Edit a file',
+      parameters: {
+        type: 'object',
+        required: ['file_path', 'old_string', 'new_string'],
+        properties: {
+          file_path: { type: 'string' },
+          old_string: { type: 'string' },
+          new_string: { type: 'string' },
+        },
+      },
+    },
+  ]
+  const leaked =
+    T('function_calls') + T('invoke name="commentary"') +
+    P('invoke', '') + P('name', 'edit') +
+    P('arguments', '{"file_path":"D:\\\\Github\\\\x\\\\Apply-Fixes.ps1", "old_string">') +
+    P('old_string', '# Registered fixes: AAA') +
+    P('new_string', '# Registered fixes: BBB') +
+    TC('invoke') + TC('function_calls')
+  const { text, calls } = rescueText(leaked, editTools)
+  assert.equal(text, '')
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].name, 'edit')
+  assert.equal(calls[0].arguments.file_path, 'D:\\Github\\x\\Apply-Fixes.ps1')
+  assert.equal(calls[0].arguments.old_string, '# Registered fixes: AAA')
+  assert.equal(calls[0].arguments.new_string, '# Registered fixes: BBB')
+})
+
 test('prose mentioning a marker without a call is unchanged', () => {
   const prose = 'The ' + 'atem:' + 'function_calls marker is mentioned, no call follows.'
   const { text, calls } = rescueText(prose, TOOLS)
