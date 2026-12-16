@@ -337,6 +337,17 @@ function unwrapNestedTool(rawParams, toolsByName) {
       } catch { /* not JSON arguments; fall through */ }
     }
   }
+  // Arguments-only shape: no inner name at all, just arguments=<JSON>.
+  // Infer the tool from the JSON keys; break pwsh/bash ties by command idiom.
+  if (typeof innerArgsRaw === 'string' && toolsByName.size > 0) {
+    try {
+      const parsed = JSON.parse(innerArgsRaw)
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const inferred = inferFromObjectArgs(parsed, toolsByName)
+        if (inferred) return inferred
+      }
+    } catch { /* not JSON arguments; fall through */ }
+  }
   for (const value of Object.values(rawParams)) {
     if (typeof value !== 'string' || !value.includes('invoke')) continue
     const inner = parseLeakedToolCalls(value, toolsByName)
@@ -344,6 +355,40 @@ function unwrapNestedTool(rawParams, toolsByName) {
       const [call] = inner.calls
       const tool = toolsByName.get(call.name) ?? { name: call.name, parameters: { properties: {} } }
       return { tool, args: call.arguments }
+    }
+  }
+  return null
+}
+
+function inferFromObjectArgs(obj, toolsByName) {
+  const candidates = []
+  for (const tool of toolsByName.values()) {
+    const properties = toolProperties(tool)
+    if (Object.keys(properties).length === 0) continue
+    const args = resolvedArgs(obj, properties)
+    const keys = Object.keys(args)
+    if (keys.length === 0 || !keys.every((k) => k in properties)) continue
+    const required = Array.isArray(tool.parameters?.required) ? tool.parameters.required : []
+    if (!required.every((r) => r in args)) continue
+    candidates.push({ tool, args })
+  }
+  if (candidates.length === 1) return candidates[0]
+  if (candidates.length === 0) return null
+  // Ambiguous (typically pwsh vs bash, whose schemas overlap): use the
+  // command idiom only when every candidate is a shell tool.
+  const command = typeof obj.command === 'string' ? obj.command : ''
+  const allShell = candidates.every((c) => 'command' in toolProperties(c.tool))
+  if (allShell && command) {
+    const pwshLike =
+      /(Select-String|Where-Object|ForEach-Object|Write-Output|Get-[A-Za-z]+|Set-[A-Za-z]+|Test-Path|\$env:|\$[A-Za-z_]\w*\s*=)/.test(command)
+    const bashLike = /(^|\n)\s*(export|source|chmod|sudo|apt-get|brew|curl|wget)\b/.test(command)
+    if (pwshLike && !bashLike) {
+      const pwsh = candidates.find((c) => c.tool.name === 'pwsh')
+      if (pwsh) return pwsh
+    }
+    if (bashLike && !pwshLike) {
+      const bash = candidates.find((c) => c.tool.name === 'bash')
+      if (bash) return bash
     }
   }
   return null

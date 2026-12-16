@@ -202,6 +202,87 @@ test('direct edit invoke with large script content is rescued', () => {
   assert.equal(calls[0].arguments.new_string, newString)
 })
 
+test('arguments-only invoke infers pwsh from JSON keys and PowerShell idiom', () => {
+  const shellTools = [
+    ...TOOLS,
+    {
+      name: 'pwsh',
+      description: 'Run PowerShell',
+      parameters: {
+        type: 'object',
+        required: ['description', 'command'],
+        properties: {
+          description: { type: 'string' },
+          command: { type: 'string' },
+          timeoutMs: { type: 'number' },
+          workdir: { type: 'string' },
+        },
+      },
+    },
+    {
+      name: 'bash',
+      description: 'Run bash',
+      parameters: {
+        type: 'object',
+        required: ['description', 'command'],
+        properties: {
+          description: { type: 'string' },
+          command: { type: 'string' },
+          timeoutMs: { type: 'number' },
+          workdir: { type: 'string' },
+        },
+      },
+    },
+  ]
+  const argsJson = JSON.stringify({
+    description: 'Merge sync branch into feat and push',
+    command: "git status --short; git branch -vv | Select-String 'feat/shader|sync/vodka'; git checkout feat/shader-batch; git merge --ff-only sync/vodka-0.7.5; git log --oneline -3; git push origin feat/shader-batch",
+    workdir: 'G:\\Leonida\\_port',
+    timeoutMs: 600000,
+  })
+  const leaked =
+    T('function_calls') + T('invoke name="commentary"') +
+    P('arguments', argsJson) +
+    TC('invoke') + TC('function_calls')
+  const { text, calls } = rescueText(leaked, shellTools)
+  assert.equal(text, '')
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].name, 'pwsh')
+  assert.equal(calls[0].arguments.timeoutMs, 600000)
+  assert.equal(calls[0].arguments.workdir, 'G:\\Leonida\\_port')
+  assert.match(calls[0].arguments.command, /Select-String/)
+})
+
+test('ambiguous shell command without idiom stays as text', () => {
+  const shellTools = TOOLS.concat([
+    {
+      name: 'pwsh',
+      description: 'Run PowerShell',
+      parameters: {
+        type: 'object',
+        required: ['description', 'command'],
+        properties: { description: { type: 'string' }, command: { type: 'string' } },
+      },
+    },
+    {
+      name: 'bash',
+      description: 'Run bash',
+      parameters: {
+        type: 'object',
+        required: ['description', 'command'],
+        properties: { description: { type: 'string' }, command: { type: 'string' } },
+      },
+    },
+  ])
+  const leaked =
+    T('function_calls') + T('invoke name="commentary"') +
+    P('arguments', JSON.stringify({ description: 'List files', command: 'ls -la' })) +
+    TC('invoke') + TC('function_calls')
+  const { text, calls } = rescueText(leaked, shellTools)
+  assert.equal(calls.length, 0)
+  assert.equal(text, leaked)
+})
+
 test('prose mentioning a marker without a call is unchanged', () => {
   const prose = 'The ' + 'atem:' + 'function_calls marker is mentioned, no call follows.'
   const { text, calls } = rescueText(prose, TOOLS)
