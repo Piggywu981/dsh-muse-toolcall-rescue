@@ -333,6 +333,52 @@ test('broken arguments JSON (inner quotes, single backslashes) salvages to pwsh'
   assert.match(calls[0].arguments.command, /Get-Content/)
 })
 
+test('arguments-only read with single-backslash path salvages via loose parse', () => {
+  const fileTools = [
+    {
+      name: 'read',
+      description: 'Read a file',
+      parameters: {
+        type: 'object',
+        required: ['file_path'],
+        properties: { file_path: { type: 'string' } },
+      },
+    },
+    {
+      name: 'write',
+      description: 'Write a file',
+      parameters: {
+        type: 'object',
+        required: ['file_path', 'content'],
+        properties: { file_path: { type: 'string' }, content: { type: 'string' } },
+      },
+    },
+    {
+      name: 'edit',
+      description: 'Edit a file',
+      parameters: {
+        type: 'object',
+        required: ['file_path', 'old_string', 'new_string'],
+        properties: {
+          file_path: { type: 'string' },
+          old_string: { type: 'string' },
+          new_string: { type: 'string' },
+        },
+      },
+    },
+  ]
+  const rawBrokenJson = '{"file_path": "G:\\Leonida\\_port\\README.md"}'
+  const leaked =
+    T('function_calls') + T('invoke name="commentary"') +
+    P('arguments', rawBrokenJson) +
+    TC('invoke') + TC('function_calls')
+  const { text, calls } = rescueText(leaked, fileTools)
+  assert.equal(text, '')
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].name, 'read')
+  assert.equal(calls[0].arguments.file_path, 'G:\\Leonida\\_port\\README.md')
+})
+
 test('prose mentioning a marker without a call is unchanged', () => {
   const prose = 'The ' + 'atem:' + 'function_calls marker is mentioned, no call follows.'
   const { text, calls } = rescueText(prose, TOOLS)
